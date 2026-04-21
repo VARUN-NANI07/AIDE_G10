@@ -1466,7 +1466,7 @@
     ]
   },
   "time": {
-    "from": "now-12d",
+    "from": "now-2y",
     "to": "now"
   },
   "timepicker": {},

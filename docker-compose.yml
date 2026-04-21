@@ -79,7 +79,7 @@ services:
         condition: service_healthy
     environment:
       BOOTSTRAP_SERVERS: kafka:9092
-    command: python ./producer/producer.py --file data/events.jsonl --error_file data/bad_events.log
+    command: python ./producer/producer.py --file data/events.jsonl --error_file data/bad_events.log --loop --use_current_time
     volumes:
       - ./producer:/app/producer
       - ./data:/app/data

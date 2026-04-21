@@ -6,6 +6,7 @@ import time
 import random
 import logging
 import argparse
+from datetime import datetime, timezone
 
 from kafka import KafkaProducer
 from prometheus_client import Counter, start_http_server
@@ -28,6 +29,8 @@ def create_parser():
     parser.add_argument("--file", type=str, help="Path to input events file")
     parser.add_argument("--error_file", type=str, help="Path to bad events log")
     parser.add_argument("--shuffle", action="store_true", help="Shuffle events before sending")
+    parser.add_argument("--loop", action="store_true", help="Continuously replay the input file")
+    parser.add_argument("--use_current_time", action="store_true", help="Replace event_time with current UTC timestamp")
     parser.add_argument("--delay", type=float, default=1.0, help="Avg delay between events (in seconds)")
     parser.add_argument("--topic", type=str, default=TOPIC, help="Kafka topic to send events to")
     return parser
@@ -74,6 +77,14 @@ def send_event(producer, topic, event):
         logger.error("Send failed: %s", e)
         EVENTS_SENT.labels(status='failure').inc()
 
+def apply_timestamp(event, use_current_time=False):
+    if not use_current_time:
+        return event
+
+    event_copy = dict(event)
+    event_copy["event_time"] = datetime.now(timezone.utc).isoformat()
+    return event_copy
+
 def main():
     parser = create_parser()
     args = parser.parse_args()
@@ -93,21 +104,27 @@ def main():
     logging.info(f"Connected to Kafka at {KAFKA_BROKER}")
     logging.info(f"Sending events to topic '{args.topic}'...")
 
-    for event, raw_line in load_events(args.file, args.error_file, shuffle=args.shuffle):
-        valid, reason = validate_event(event)
-        if not valid:
-            log_bad_event(raw_line, reason, args.error_file)
-            logger.warning("Invalid event: %s", reason)
-            continue
+    while True:
+        for event, raw_line in load_events(args.file, args.error_file, shuffle=args.shuffle):
+            valid, reason = validate_event(event)
+            if not valid:
+                log_bad_event(raw_line, reason, args.error_file)
+                logger.warning("Invalid event: %s", reason)
+                continue
 
-        send_event(producer, args.topic, event)
-        logger.info(f"Sent: {event}")
-        time.sleep(random.uniform(args.delay * 0.5, args.delay * 1.5))  # producer as a simulator sends events at random times
+            event_to_send = apply_timestamp(event, args.use_current_time)
+            send_event(producer, args.topic, event_to_send)
+            logger.info(f"Sent: {event_to_send}")
+            time.sleep(random.uniform(args.delay * 0.5, args.delay * 1.5))  # producer as a simulator sends events at random times
 
-    producer.flush()
-    logger.info("Finished sending events.")
-    logger.info("Waiting for final metrics to be scraped...")
-    time.sleep(10)
+        producer.flush()
+        logger.info("Finished sending events.")
+        if not args.loop:
+            logger.info("Waiting for final metrics to be scraped...")
+            time.sleep(10)
+            break
+
+        logger.info("Replaying input file for continuous streaming...")
 
 if __name__ == "__main__":
     main()
